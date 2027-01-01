@@ -242,6 +242,7 @@ FrenzyPlantSurface.swift
 FrenzyPlantTake.swift
 RecordedBattle.h
 RecordStopButton.swift
+FrontierCheatsHUD.swift
 FrontierPass.c
 FrontierPass.h
 FrontierPass.swift

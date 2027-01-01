@@ -17,12 +17,12 @@ extension Layout {
 
 struct TouchLayout {
   let thumb: CGRect     // where a thumb raises the stick
-  let action, menu, item, library, original: CGPoint
-  /// Keep panel buttons out of the two navigation targets, even when the
+  let action, menu, item, library, original, cheats: CGPoint
+  /// Keep panel buttons out of the navigation targets, even when the
   /// camera cutout makes the left and right landscape insets asymmetric.
   func clear(_ space: CGRect) -> CGRect {
     var top = space.minY
-    for center in [library, original] {
+    for center in [library, original, cheats] {
       let target = CGRect(x: center.x - 24, y: center.y - 22, width: 48, height: 44)
       if space.intersects(target) { top = max(top, target.maxY + 3) }
     }
@@ -53,6 +53,9 @@ struct TouchLayout {
     // one-sided inset can reserve a camera in the corner itself on Duo.
     let gutters = layout.mode == .field && safe.left == safe.right && safe.left >= 48
     original = CGPoint(x: gutters ? bounds.width - safe.right / 2 : right - 26, y: high)
+    cheats = gutters
+      ? CGPoint(x: original.x, y: high + 40)
+      : CGPoint(x: original.x - 48, y: high)
     library = CGPoint(x: gutters ? safe.left / 2 : left + 26, y: high)
   }
 }

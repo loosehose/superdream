@@ -312,6 +312,7 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
     controls.toggle = { [weak self] in self?.flip() }
     touch.library = { [weak self] in self?.showLibrary() }
     touch.flip = { [weak self] in self?.flip() }
+    touch.openCheats = { [weak self] in self?.showCheats() }
     touch.camera = { [weak self] in self?.renderer?.camera ?? matrix_identity_float4x4 }
     touch.looking = { [weak self] in
       guard let profile = self?.game?.profile as? EmeraldProfile else { return 0 }
@@ -487,6 +488,7 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
     if !ProcessInfo.processInfo.arguments.contains("-UITest") {
       UserDefaults.standard.set(item.slot, forKey: "current")
     }
+    FrontierCheatsStore.shared.applyAll(for: item.slot)
     audio.clock.reset(sessionStep: true)
     lastField = nil
     // Another cartridge has its keys at once. Emerald gets a moment to show its own controls.
@@ -502,6 +504,26 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
     alert.addAction(
       UIAlertAction(title: "Library", style: .default) { [weak self] _ in self?.showLibrary() })
     present(alert, animated: true)
+  }
+  func showCheats() {
+    guard presentedViewController == nil else { return }
+    tactile.reset()
+    audio.pause()
+    link?.isPaused = true
+    letGo()
+    let slot = game?.cartridge.slot ?? "emerald"
+    let host = UIHostingController(
+      rootView: FrontierCheatsView(romSlot: slot) { [weak self] in
+        self?.dismiss(animated: true) { self?.resume() }
+      })
+    host.overrideUserInterfaceStyle = .dark
+    host.modalPresentationStyle = .pageSheet
+    if let sheet = host.sheetPresentationController {
+      sheet.detents = [.large(), .medium()]
+      sheet.prefersGrabberVisible = true
+    }
+    host.presentationController?.delegate = self
+    present(host, animated: true)
   }
   func showLibrary() {
     guard presentedViewController == nil else { return }

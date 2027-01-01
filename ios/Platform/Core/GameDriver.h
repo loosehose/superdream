@@ -9,6 +9,7 @@ static struct mCore *core;
 #include <mgba/core/blip_buf.h>
 #include <stdatomic.h>
 #include "GameReadImpl.h"
+#include "GameCheats.h"
 
 // Single producer on the emulation thread, single consumer in AVAudioEngine.
 // Indices wrap as unsigned counters. Reset only with the engine stopped.
@@ -71,6 +72,8 @@ int gameHeight(void){return height;}
 double gameRate(void){return (double)core->frequency(core)/core->frameCycles(core);}
 void gameClose(void){
     if(!core)return;
+    gameClearCheats();
+    gameCheatsResetState();
     releaseImage();
     mCoreConfigDeinit(&core->config);
     core->deinit(core);
@@ -105,15 +108,19 @@ int gameBoot(const char *rom,const char *save){
     // GB selects its model during reset, which can turn off the SGB border.
     core->desiredVideoDimensions(core,&width,&height);
     core->setVideoBuffer(core,video,width);
+    gameCheatsResetState();
     return (int)core->stateSize(core);
 }
 bool gameRestore(const void *data,size_t length){
-    return length==core->stateSize(core)&&core->loadState(core,data);
+    bool ok = length==core->stateSize(core)&&core->loadState(core,data);
+    if(ok) gameCheatsResetState();
+    return ok;
 }
 bool gameSave(void *data){return core->saveState(core,data);}
 void gameStep(int buttons) {
   core->setKeys(core, buttons & (width == 240 ? 1023 : 255));
   core->runFrame(core);
+  gameCheatsPostStep();
   collectAudio();
 }
 const uint32_t *gameVideo(void){return video;}

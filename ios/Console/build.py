@@ -59,7 +59,7 @@ HOST = (
 ENGINE = ['Platform/Engine/'+name+'.swift' for name in ('Archive', 'Models', 'Packs', 'Session', 'World')]
 SHARED = [
     "Platform/Core/" + name + ".h"
-    for name in ("GameDriver", "GameReadImpl", "GameRead", "GameCore")
+    for name in ("GameDriver", "GameReadImpl", "GameRead", "GameCore", "GameCheats")
 ]
 FLAGS = {
     "HEADER_SEARCH_PATHS": "$(SRCROOT)/Platform/Core $(SRCROOT)/../.local/mgba-0.10.5/include $(SRCROOT)/../.local/$(PLATFORM_NAME)/include",
