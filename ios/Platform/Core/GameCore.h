@@ -41,6 +41,7 @@ typedef struct {
 } GameWildConfig;
 
 typedef struct {
+    uint8_t  partySlot;    // actual 0..5 index in gPlayerParty
     uint16_t internalSpecies;
     uint16_t nationalSpecies;
     uint8_t  level;
@@ -80,4 +81,7 @@ bool gameGiveAllTMs(void);
 bool gameGiveMasterBalls(int qty);
 bool gameGiveFrontierKit(void);
 bool gameGiveMaxMoneyAndBP(void);
+bool gameUnlockNationalDex(void);
+int  gameCountBadEggs(void);
+int  gameRemoveBadEggs(void);
 bool gameGetSpeciesName(int national, char out[24]);

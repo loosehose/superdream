@@ -74,10 +74,14 @@ enum {
     kBpeeEnemyParty     = 0x02024744u,
     kBpeeBattleFlags    = 0x02022FECu,
     kBpeeBagPockets     = 0x02039DD8u,
+    kBpeeCallback2      = 0x030022C4u,
+    kBpeeCB2Overworld   = 0x08085E5Du,
+    kBpeeCB2BattleMain  = 0x08038421u,
 
     kBpeeSpeciesNames   = 0x083185C8u, // 11 bytes per internal species
     kBpeeAbilityNames   = 0x0831B6DBu, // 13 bytes per ability
     kBpeeBattleMoves    = 0x0831C898u, // 12 bytes per move, +4 = base PP
+    kBpeeHoennDex       = 0x0831D94Cu, // uint16_t[internal - 1]
     kBpeeNationalDex    = 0x0831DC82u, // uint16_t[internal - 1]
     kBpeeXpTable        = 0x0831F72Cu, // uint32_t[6][101]
     kBpeeSpeciesInfo    = 0x083203CCu, // 28 bytes per internal species
@@ -89,8 +93,14 @@ enum {
     kSB1PocketBalls     = 0x650u, // 16 slots
     kSB1PocketTMHM      = 0x690u, // 64 slots
     kSB1PocketBerries   = 0x790u, // 46 slots
+    kSB1Flags           = 0x1270u,
+    kSB1Vars            = 0x139Cu,
+    kFlagSysPokedexGet  = 0x861u,
+    kFlagSysNationalDex = 0x896u,
+    kVarNationalDexIdx  = 0x46u,  // VAR_NATIONAL_DEX -> 0x0302
 
-    kSB2TrainerId       = 0x0Au,  // uint32_t (TID | SID<<16)
+    kSB2TrainerId       = 0x0Au,  // uint32_t (TID | SID<<16) -- 2-byte aligned!
+    kSB2NationalMagic   = 0x1Au,  // uint8_t (0xDA = National Dex unlocked)
     kSB2EncKey          = 0xACu,  // uint32_t encryptionKey
     kSB2BattlePoints    = 0xEB8u, // uint16_t frontier.battlePoints
     kSB2CardBP          = 0xEBAu, // uint16_t frontier.cardBattlePoints
@@ -152,12 +162,30 @@ static uint32_t gLastSeenEnemyPID = 0;
 static uint16_t gNatToInternal[387];
 static bool gNatTableBuilt = false;
 
-static inline uint8_t bpeeR8(uint32_t a)  { return (uint8_t)core->busRead8(core, a); }
-static inline uint16_t bpeeR16(uint32_t a){ return (uint16_t)core->busRead16(core, a); }
-static inline uint32_t bpeeR32(uint32_t a){ return core->busRead32(core, a); }
-static inline void bpeeW8(uint32_t a, uint8_t v)   { core->busWrite8(core, a, v); }
-static inline void bpeeW16(uint32_t a, uint16_t v) { core->busWrite16(core, a, v); }
-static inline void bpeeW32(uint32_t a, uint32_t v) { core->busWrite32(core, a, v); }
+// Alignment-safe GBA bus helpers: mGBA's busRead32/busWrite32 mask low 2 bits
+// (address & ~3), which silently corrupts 2-byte-aligned fields like sb2 + 0x0A!
+static inline uint8_t bpeeR8(uint32_t a) {
+    return (uint8_t)core->busRead8(core, a);
+}
+static inline uint16_t bpeeR16(uint32_t a) {
+    if ((a & 1u) == 0) return (uint16_t)core->busRead16(core, a);
+    return (uint16_t)bpeeR8(a) | ((uint16_t)bpeeR8(a + 1u) << 8);
+}
+static inline uint32_t bpeeR32(uint32_t a) {
+    if ((a & 3u) == 0) return core->busRead32(core, a);
+    return (uint32_t)bpeeR16(a) | ((uint32_t)bpeeR16(a + 2u) << 16);
+}
+static inline void bpeeW8(uint32_t a, uint8_t v) {
+    core->busWrite8(core, a, v);
+}
+static inline void bpeeW16(uint32_t a, uint16_t v) {
+    if ((a & 1u) == 0) core->busWrite16(core, a, v);
+    else { bpeeW8(a, (uint8_t)(v & 0xFFu)); bpeeW8(a + 1u, (uint8_t)(v >> 8)); }
+}
+static inline void bpeeW32(uint32_t a, uint32_t v) {
+    if ((a & 3u) == 0) core->busWrite32(core, a, v);
+    else { bpeeW16(a, (uint16_t)(v & 0xFFFFu)); bpeeW16(a + 2u, (uint16_t)(v >> 16)); }
+}
 
 static inline bool bpeeValidEWRAM(uint32_t p, uint32_t sz) {
     return (p & 3u) == 0 && p >= 0x02000000u && p <= 0x02040000u - sz;
@@ -503,6 +531,29 @@ static void gameCheatsResetState(void) {
     gNatTableBuilt = false;
 }
 
+static bool bpeeHasFlag(uint32_t sb1, uint32_t flag) {
+    if (!bpeeValidEWRAM(sb1, 0x1500u)) return false;
+    return (bpeeR8(sb1 + kSB1Flags + (flag >> 3)) & (uint8_t)(1u << (flag & 7u))) != 0;
+}
+
+static void bpeeSetFlag(uint32_t sb1, uint32_t flag) {
+    if (!bpeeValidEWRAM(sb1, 0x1500u)) return;
+    uint32_t a = sb1 + kSB1Flags + (flag >> 3);
+    bpeeW8(a, (uint8_t)(bpeeR8(a) | (1u << (flag & 7u))));
+}
+
+// Exact three-part Emerald EnableNationalPokedex (matches IsNationalPokedexEnabled & DexSearch.c).
+bool gameUnlockNationalDex(void) {
+    if (!gameIsEmeraldLive()) return false;
+    uint32_t sb1 = bpeeR32(kBpeeSaveBlock1Ptr);
+    uint32_t sb2 = bpeeR32(kBpeeSaveBlock2Ptr);
+    if (!bpeeValidEWRAM(sb1, 0x1500u) || !bpeeValidEWRAM(sb2, 0x100u)) return false;
+    bpeeW8(sb2 + kSB2NationalMagic, 0xDAu);
+    bpeeW16(sb1 + kSB1Vars + 2u * kVarNationalDexIdx, 0x0302u);
+    bpeeSetFlag(sb1, kFlagSysNationalDex);
+    return true;
+}
+
 static void gameCheatsPostStep(void) {
     if (!gameIsEmeraldLive()) return;
 
@@ -513,12 +564,29 @@ static void gameCheatsPostStep(void) {
     }
     if (pid == gLastSeenEnemyPID) return;
 
+    // Never rewrite gEnemyParty[0] once CB2_BattleMain has already copied gBattleMons[1]
+    // (desyncing gEnemyParty[0] from gBattleMons[1] forces Classic mode on Dex Registration!).
+    uint32_t cb2 = bpeeR32(kBpeeCallback2);
+    if (cb2 == kBpeeCB2BattleMain) {
+        gLastSeenEnemyPID = pid;
+        return;
+    }
+
+    // Never touch gEnemyParty[0] if VBlank interrupted the ARM7 CPU mid-CreateMon / SetMonData!
+    if (core->readRegister) {
+        uint32_t pc = 0;
+        if (core->readRegister(core, "pc", &pc) && pc >= 0x08068000u && pc < 0x08070000u) {
+            return;
+        }
+    }
+
     // Must be a valid, completely written wild Pokemon (skip if VBlank paused mid-encryption!)
     BpeeMonData m;
     if (!bpeeReadMon(kBpeeEnemyParty, &m)) return;
 
-    // Record PID now that the struct is complete so trainer / old battles never trigger later.
-    gLastSeenEnemyPID = pid;
+    uint8_t level = bpeeR8(kBpeeEnemyParty + 0x54);
+    uint16_t maxHP = bpeeR16(kBpeeEnemyParty + 0x58);
+    if (level < 1 || level > 100 || maxHP == 0 || le16(m.sub[1] + 0) == 0) return;
 
     bool anyWildOverride = (gWildCfg.species >= 1 && gWildCfg.species <= 386) ||
                            (gWildCfg.level >= 1 && gWildCfg.level <= 100) ||
@@ -526,20 +594,26 @@ static void gameCheatsPostStep(void) {
                            (gWildCfg.shiny != 0) ||
                            (gWildCfg.perfectIVs != 0) ||
                            (gWildCfg.abilitySlot < 2);
-    if (!anyWildOverride) return;
-
-    // Never touch Trainer, Link, Birch rescue, Wally tutorial, or Battle Frontier opponents!
-    uint32_t flags = bpeeR32(kBpeeBattleFlags);
-    if (flags & (0x00000002u | 0x00000008u | 0x00000020u | 0x00000200u |
-                 0x00100000u | 0x00200000u | 0x00400000u | 0x00800000u |
-                 0x01000000u | 0x02000000u | 0x04000000u | 0x08000000u)) {
+    if (!anyWildOverride) {
+        gLastSeenEnemyPID = pid;
         return;
     }
 
-    if (m.flags & 0x04) return; // never touch eggs
+    // Never touch Trainer, Link, First Battle (Birch rescue), Safari, Wally tutorial, or Frontier!
+    // Note: if flags are still stale from a previous Trainer/First battle while still in Overworld
+    // (before BattleSetup_StartWildBattle clears gBattleTypeFlags = 0), wait without latching PID!
+    uint32_t flags = bpeeR32(kBpeeBattleFlags);
+    if (flags & (0x00000002u | 0x00000008u | 0x00000010u | 0x00000020u | 0x00000200u |
+                 0x00100000u | 0x00200000u | 0x00400000u | 0x00800000u |
+                 0x01000000u | 0x02000000u | 0x04000000u | 0x08000000u)) {
+        if (cb2 != kBpeeCB2Overworld) gLastSeenEnemyPID = pid;
+        return;
+    }
 
-    uint8_t level = bpeeR8(kBpeeEnemyParty + 0x54);
-    if (level < 1 || level > 100) return;
+    if (m.flags & 0x04) {
+        gLastSeenEnemyPID = pid;
+        return; // never touch eggs
+    }
 
     uint16_t sp = le16(m.sub[0] + 0);
     bool changedSpecies = false;
@@ -563,22 +637,52 @@ static void gameCheatsPostStep(void) {
             uint32_t xp = bpeeR32(kBpeeXpTable + 4u * (101u * growth + level));
             putLE32(m.sub[0] + 4, xp);
         }
+        // Update metLevel (bits 0..6 of originsInfo at sub[3] + 2) so Summary shows clean level!
+        uint16_t origins = le16(m.sub[3] + 2);
+        origins = (uint16_t)((origins & ~0x007Fu) | (level & 0x7Fu));
+        putLE16(m.sub[3] + 2, origins);
+
         // Assign real legal level-up moveset + full PP!
         bpeeAssignLevelUpMoves(&m, sp, level);
         if (changedSpecies) {
             // Clear wild held item and copy official Gen 3 ROM species name into nickname[10]
             putLE16(m.sub[0] + 2, 0);
+            bool ended = false;
             for (int i = 0; i < 10; i++) {
-                uint8_t ch = bpeeR8(kBpeeSpeciesNames + 11u * sp + (uint32_t)i);
+                uint8_t ch = ended ? 0xFFu : bpeeR8(kBpeeSpeciesNames + 11u * sp + (uint32_t)i);
+                if (ch == 0xFFu) ended = true;
                 bpeeW8(kBpeeEnemyParty + 0x08u + (uint32_t)i, ch);
             }
         }
     }
 
-    // Use real player OTID from SaveBlock2 so shiny matches both in wild battle AND after capture!
+    // Ensure Mew (#151) & Deoxys (#386) have the fatefulEncounter / obedient bit set!
+    uint16_t nat = bpeeNationalFromInternal(sp);
+    if (nat == 151u || nat == 386u) {
+        uint32_t ribbons = le32(m.sub[3] + 8);
+        putLE32(m.sub[3] + 8, ribbons | 0x80000000u);
+    }
+
+    // Ensure National Dex is unlocked if spawning a non-Hoenn species after receiving Pokedex,
+    // so superdream's Opening.c registration card NEVER falls back to Classic mode!
+    uint32_t sb1 = bpeeR32(kBpeeSaveBlock1Ptr);
     uint32_t sb2 = bpeeR32(kBpeeSaveBlock2Ptr);
+    if (bpeeHasFlag(sb1, kFlagSysPokedexGet)) {
+        uint16_t hoenn = bpeeR16(kBpeeHoennDex + 2u * (sp - 1u));
+        if (hoenn == 0 || hoenn > 202u) {
+            gameUnlockNationalDex();
+        }
+    }
+
+    // Read EXACT 32-bit player OTID from SaveBlock2 (alignment-safe at sb2 + 0x0A!).
+    // Critical: Emerald's GiveCaughtMonToPlayer writes playerTrainerId into otId WITHOUT
+    // re-encrypting substructs, so m.otId MUST match SaveBlock2's exact 32-bit TID|SID!
     uint32_t playerOtId = bpeeR32(sb2 + kSB2TrainerId);
     if (playerOtId != 0) m.otId = playerOtId;
+
+    // Guarantee clean English language & non-Egg flags (required by superdream readers)
+    bpeeW8(kBpeeEnemyParty + 0x12u, 2u);
+    bpeeW8(kBpeeEnemyParty + 0x13u, 0x02u);
 
     // Solve PID for exact Nature / Shiny / Ability slot
     uint32_t ivWord = le32(m.sub[3] + 4);
@@ -624,6 +728,7 @@ int gameReadPartySlots(GamePartySlot out[6]) {
         uint16_t sp = le16(m.sub[0] + 0);
         uint16_t nat = bpeeNationalFromInternal(sp);
         uint32_t ivWord = le32(m.sub[3] + 4);
+        s.partySlot = (uint8_t)i;
         s.internalSpecies = sp;
         s.nationalSpecies = nat;
         s.level = bpeeR8(addr + 0x54);
@@ -730,9 +835,66 @@ bool gameEditPartySlot(int slot, const GamePartyEdit *edit) {
     return true;
 }
 
+static bool bpeeIsSlotBadEgg(uint32_t addr) {
+    uint8_t flags = bpeeR8(addr + 0x13u);
+    if (flags & 0x01u) return true;
+    BpeeMonData m;
+    return !bpeeReadMon(addr, &m);
+}
+
+int gameCountBadEggs(void) {
+    if (!gameIsEmeraldLive()) return 0;
+    int count = (int)bpeeR8(kBpeePlayerCount);
+    if (count < 0) count = 0;
+    if (count > 6) count = 6;
+    int bad = 0;
+    for (int i = 0; i < count; i++) {
+        if (bpeeIsSlotBadEgg(kBpeePlayerParty + 100u * (uint32_t)i)) bad++;
+    }
+    return bad;
+}
+
+// Safely compacts valid party members to remove any Bad Eggs created earlier,
+// preserving at least 1 valid Pokemon so the party is never empty.
+int gameRemoveBadEggs(void) {
+    if (!gameIsEmeraldLive()) return 0;
+    int count = (int)bpeeR8(kBpeePlayerCount);
+    if (count <= 0 || count > 6) return 0;
+    uint8_t kept[6][100];
+    int keptCount = 0;
+    for (int i = 0; i < count; i++) {
+        uint32_t addr = kBpeePlayerParty + 100u * (uint32_t)i;
+        if (!bpeeIsSlotBadEgg(addr)) {
+            for (int b = 0; b < 100; b++) kept[keptCount][b] = bpeeR8(addr + (uint32_t)b);
+            keptCount++;
+        }
+    }
+    int removed = count - keptCount;
+    if (removed <= 0 || keptCount == 0) return 0;
+    for (int i = 0; i < keptCount; i++) {
+        uint32_t addr = kBpeePlayerParty + 100u * (uint32_t)i;
+        for (int b = 0; b < 100; b++) bpeeW8(addr + (uint32_t)b, kept[i][b]);
+    }
+    for (int i = keptCount; i < 6; i++) {
+        uint32_t addr = kBpeePlayerParty + 100u * (uint32_t)i;
+        for (int b = 0; b < 100; b++) bpeeW8(addr + (uint32_t)b, 0);
+    }
+    bpeeW8(kBpeePlayerCount, (uint8_t)keptCount);
+    return removed;
+}
+
 // ============================================================================
 // 5. Bag & Battle Frontier Supplies (Properly XOR-Encrypted with SaveBlock2 Key!)
 // ============================================================================
+
+static uint32_t bpeePocketAddr(uint32_t sb1, int pocketIndex, uint32_t fallbackOff, int capacity) {
+    uint32_t live = bpeeR32(kBpeeBagPockets + 8u * (uint32_t)pocketIndex);
+    uint8_t liveCap = bpeeR8(kBpeeBagPockets + 8u * (uint32_t)pocketIndex + 4u);
+    if (liveCap == (uint8_t)capacity && bpeeValidEWRAM(live, (uint32_t)capacity * 4u)) {
+        return live;
+    }
+    return sb1 + fallbackOff;
+}
 
 static bool bpeeSetBagItem(uint32_t pocketAddr, int capacity, uint16_t itemId, uint16_t qty, uint16_t key16) {
     if (!bpeeValidEWRAM(pocketAddr, (uint32_t)capacity * 4u)) return false;
@@ -740,16 +902,21 @@ static bool bpeeSetBagItem(uint32_t pocketAddr, int capacity, uint16_t itemId, u
     for (int i = 0; i < capacity; i++) {
         uint32_t slot = pocketAddr + 4u * (uint32_t)i;
         uint16_t curId = bpeeR16(slot);
-        if (curId == itemId) {
-            bpeeW16(slot + 2, (uint16_t)(qty ^ key16));
+        uint16_t decQty = (uint16_t)(bpeeR16(slot + 2u) ^ key16);
+        if (curId == itemId && decQty > 0) {
+            bpeeW16(slot + 2u, (uint16_t)(qty ^ key16));
             return true;
         }
-        if (curId == 0 && emptySlot < 0) emptySlot = i;
+        if (curId == 0) {
+            // Ensure empty slot quantity is properly XOR-encoded 0 (0 ^ key16 == key16)!
+            bpeeW16(slot + 2u, key16);
+            if (emptySlot < 0) emptySlot = i;
+        }
     }
     if (emptySlot < 0) return false;
     uint32_t slot = pocketAddr + 4u * (uint32_t)emptySlot;
     bpeeW16(slot, itemId);
-    bpeeW16(slot + 2, (uint16_t)(qty ^ key16));
+    bpeeW16(slot + 2u, (uint16_t)(qty ^ key16));
     return true;
 }
 
@@ -758,34 +925,37 @@ bool gameGiveAllTMs(void) {
     uint32_t sb1 = bpeeR32(kBpeeSaveBlock1Ptr);
     uint32_t sb2 = bpeeR32(kBpeeSaveBlock2Ptr);
     uint16_t key16 = bpeeR16(sb2 + kSB2EncKey);
-    uint32_t tmAddr = sb1 + kSB1PocketTMHM;
+    uint32_t tmAddr = bpeePocketAddr(sb1, 2, kSB1PocketTMHM, 64);
     if (!bpeeValidEWRAM(tmAddr, 64u * 4u)) return false;
 
-    // Preserve any HMs (339..346) the player already owns!
+    // Scan ALL 64 slots to rescue any HMs (339..346) the player owns (sorted ascending)!
     uint16_t ownedHMs[8];
     int hmCount = 0;
-    for (int i = 0; i < 64; i++) {
-        uint16_t id = bpeeR16(tmAddr + 4u * (uint32_t)i);
-        if (id >= 339 && id <= 346 && hmCount < 8) {
-            bool dup = false;
-            for (int k = 0; k < hmCount; k++) if (ownedHMs[k] == id) dup = true;
-            if (!dup) ownedHMs[hmCount++] = id;
+    for (uint16_t hm = 339; hm <= 346; hm++) {
+        for (int i = 0; i < 64; i++) {
+            if (bpeeR16(tmAddr + 4u * (uint32_t)i) == hm) {
+                ownedHMs[hmCount++] = hm;
+                break;
+            }
         }
     }
 
-    // Write TM01..TM50 (items 289..338) x 99, followed by preserved HMs x 1, then clear trailing slots
+    // Write TM01..TM50 (items 289..338) x 99, followed by preserved HMs x 1.
+    // CRITICAL: Trailing empty slots MUST store encrypted 0 (= 0 ^ key16 = key16), NOT raw 0!
+    // Otherwise Emerald's SortBerriesOrTMHMs() decrypts raw 0 as nonzero (key16) and sorts
+    // all empty slots (itemId=0 < 289) to the front of the pocket, hiding every TM!
     int idx = 0;
     for (uint16_t tm = 289; tm <= 338; tm++, idx++) {
         bpeeW16(tmAddr + 4u * (uint32_t)idx, tm);
-        bpeeW16(tmAddr + 4u * (uint32_t)idx + 2, (uint16_t)(99u ^ key16));
+        bpeeW16(tmAddr + 4u * (uint32_t)idx + 2u, (uint16_t)(99u ^ key16));
     }
     for (int h = 0; h < hmCount && idx < 64; h++, idx++) {
         bpeeW16(tmAddr + 4u * (uint32_t)idx, ownedHMs[h]);
-        bpeeW16(tmAddr + 4u * (uint32_t)idx + 2, (uint16_t)(1u ^ key16));
+        bpeeW16(tmAddr + 4u * (uint32_t)idx + 2u, (uint16_t)(1u ^ key16));
     }
     for (; idx < 64; idx++) {
         bpeeW16(tmAddr + 4u * (uint32_t)idx, 0);
-        bpeeW16(tmAddr + 4u * (uint32_t)idx + 2, 0);
+        bpeeW16(tmAddr + 4u * (uint32_t)idx + 2u, key16);
     }
     return true;
 }
@@ -797,7 +967,8 @@ bool gameGiveMasterBalls(int qty) {
     uint32_t sb1 = bpeeR32(kBpeeSaveBlock1Ptr);
     uint32_t sb2 = bpeeR32(kBpeeSaveBlock2Ptr);
     uint16_t key16 = bpeeR16(sb2 + kSB2EncKey);
-    return bpeeSetBagItem(sb1 + kSB1PocketBalls, 16, 1 /* MASTER BALL */, (uint16_t)qty, key16);
+    uint32_t ballsAddr = bpeePocketAddr(sb1, 1, kSB1PocketBalls, 16);
+    return bpeeSetBagItem(ballsAddr, 16, 1 /* MASTER BALL */, (uint16_t)qty, key16);
 }
 
 bool gameGiveFrontierKit(void) {
@@ -805,6 +976,8 @@ bool gameGiveFrontierKit(void) {
     uint32_t sb1 = bpeeR32(kBpeeSaveBlock1Ptr);
     uint32_t sb2 = bpeeR32(kBpeeSaveBlock2Ptr);
     uint16_t key16 = bpeeR16(sb2 + kSB2EncKey);
+    uint32_t itemsAddr = bpeePocketAddr(sb1, 0, kSB1PocketItems, 30);
+    uint32_t berriesAddr = bpeePocketAddr(sb1, 3, kSB1PocketBerries, 46);
 
     // Essential Battle Frontier held items + training consumables (all ROM-verified IDs!)
     static const uint16_t items[][2] = {
@@ -822,7 +995,7 @@ bool gameGiveFrontierKit(void) {
         {183,  3}, // Quick Claw
     };
     for (size_t i = 0; i < sizeof(items) / sizeof(items[0]); i++) {
-        bpeeSetBagItem(sb1 + kSB1PocketItems, 30, items[i][0], items[i][1], key16);
+        bpeeSetBagItem(itemsAddr, 30, items[i][0], items[i][1], key16);
     }
 
     // Essential Battle Frontier pinch & status berries (ROM-verified IDs!)
@@ -834,7 +1007,7 @@ bool gameGiveFrontierKit(void) {
         {171, 99}, // Petaya Berry (+SpA)
     };
     for (size_t i = 0; i < sizeof(berries) / sizeof(berries[0]); i++) {
-        bpeeSetBagItem(sb1 + kSB1PocketBerries, 46, berries[i][0], berries[i][1], key16);
+        bpeeSetBagItem(berriesAddr, 46, berries[i][0], berries[i][1], key16);
     }
     return true;
 }

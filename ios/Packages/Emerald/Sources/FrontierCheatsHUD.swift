@@ -261,7 +261,7 @@ struct LivePartyMon: Identifiable {
       let evArr = [Int(r.evs.0), Int(r.evs.1), Int(r.evs.2), Int(r.evs.3), Int(r.evs.4), Int(r.evs.5)]
       let stArr = [Int(r.stats.0), Int(r.stats.1), Int(r.stats.2), Int(r.stats.3), Int(r.stats.4), Int(r.stats.5)]
       return LivePartyMon(
-        id: i,
+        id: Int(r.partySlot),
         national: Int(r.nationalSpecies),
         name: nameStr.isEmpty ? FrontierMeta.speciesName(Int(r.nationalSpecies)) : nameStr,
         level: Int(r.level),
@@ -305,6 +305,7 @@ struct FrontierCheatsView: View {
   @ObservedObject private var store = FrontierCheatsStore.shared
   @State private var tab = 0
   @State private var party: [LivePartyMon] = []
+  @State private var badEggCount = 0
   @State private var emeraldLive = false
   @State private var selectedSlot: Int? = nil
   @State private var wildSearch = ""
@@ -463,6 +464,7 @@ struct FrontierCheatsView: View {
   private func refreshLive() {
     emeraldLive = gameIsEmeraldLive()
     party = emeraldLive ? LivePartyMon.readAll() : []
+    badEggCount = emeraldLive ? Int(gameCountBadEggs()) : 0
     if let sel = selectedSlot, !party.contains(where: { $0.id == sel }) {
       selectedSlot = nil
     }
@@ -507,6 +509,39 @@ struct FrontierCheatsView: View {
   private var partyTab: some View {
     ScrollView {
       LazyVStack(spacing: 12) {
+        if badEggCount > 0 {
+          HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+              .foregroundStyle(Color(red: 1.0, green: 0.42, blue: 0.42))
+            VStack(alignment: .leading, spacing: 2) {
+              Text("\(badEggCount) Bad Egg\(badEggCount == 1 ? "" : "s") in Party")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.white)
+              Text("Bad Eggs block TM teaching. Tap to remove them cleanly.")
+                .font(.caption2)
+                .foregroundStyle(.white.opacity(0.75))
+            }
+            Spacer()
+            Button("Clean Up") {
+              let removed = Int(gameRemoveBadEggs())
+              refreshLive()
+              showToast(removed > 0 ? "Removed \(removed) Bad Egg\(removed == 1 ? "" : "s")!" : "Keep at least 1 valid Pokémon first")
+            }
+            .font(.caption.weight(.bold))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color(red: 0.92, green: 0.28, blue: 0.3))
+            .foregroundStyle(.white)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+          }
+          .padding(12)
+          .background(Color(red: 0.32, green: 0.08, blue: 0.1))
+          .clipShape(RoundedRectangle(cornerRadius: 12))
+          .overlay(
+            RoundedRectangle(cornerRadius: 12)
+              .stroke(Color(red: 1.0, green: 0.42, blue: 0.42).opacity(0.45), lineWidth: 1)
+          )
+        }
         if party.isEmpty {
           VStack(spacing: 10) {
             Image(systemName: "sparkles.rectangle.stack")
@@ -1076,9 +1111,18 @@ struct FrontierCheatsView: View {
           icon: "opticaldisc.fill",
           tint: emeraldAccent,
           title: "All 50 TMs (TM01 – TM50 × 99)",
-          subtitle: "Fills TM/HM pocket with 99 of every TM while preserving your HMs."
+          subtitle: "Fills TM/HM pocket with 99 of every TM while preserving your HMs. Close & reopen Bag if open."
         ) {
-          showToast(gameGiveAllTMs() ? "Added TM01–TM50 × 99!" : "Load into your Emerald save first")
+          showToast(gameGiveAllTMs() ? "Added TM01–TM50 × 99! (Reopen Bag if open)" : "Load into your Emerald save first")
+        }
+
+        supplyButton(
+          icon: "globe.americas.fill",
+          tint: Color(red: 0.36, green: 0.88, blue: 0.96),
+          title: "Unlock National Pokédex (All 386)",
+          subtitle: "Enables Kanto/Johto registrations in 3D Enhanced mode (also auto-enabled when spawning non-Hoenn Pokémon)."
+        ) {
+          showToast(gameUnlockNationalDex() ? "National Pokédex unlocked (all 386)!" : "Load into your Emerald save first")
         }
 
         supplyButton(
