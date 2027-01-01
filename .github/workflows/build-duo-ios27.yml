@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   build-ios-duo:
-    runs-on: xcode-27
+    runs-on: xcode-27-xlarge
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -27,6 +27,16 @@ jobs:
           export DEVELOPER_DIR="$XCODE"
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Cache iphoneos static libs & Xcode DerivedData
+        uses: actions/cache@v4
+        with:
+          path: |
+            .local/iphoneos
+            ${{ runner.temp }}/DD
+          key: duo-ios27-xlarge-${{ hashFiles('ios/Platform/Core/**', 'ios/Packages/Emerald/Sources/**') }}
+          restore-keys: |
+            duo-ios27-xlarge-
 
       - name: Install build tools and prepare iphoneos core
         run: |
