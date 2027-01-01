@@ -2003,8 +2003,11 @@ final class Renderer {
             if costume?.pack.usesPackRig == true {
               let motion = pack.appearanceMotion(for: joints)
               rigs[slot] = { motion.palette($0, side: $0.ally.species == id ? 1 : -1) }
-            } else if let rig = FighterRigs.bySpecies[id] {
+            } else if let rig = FighterRigs.bySpecies[id], pack.usesSpeciesRig(rig, id: id, joints: joints) {
               rigs[slot] = { rig(joints, id, $0) }
+            } else {
+              let motion = pack.appearanceMotion(for: joints)
+              rigs[slot] = { motion.palette($0, side: $0.ally.species == id ? 1 : -1) }
             }
             palettes[slot] = rigs[slot]?(rigEvent)
             if let palette = palettes[slot] {
@@ -2801,11 +2804,40 @@ private final class TownAssets {
     return WoodIndices(buffer: indices, offset: 0, count: kept.count)
   }
   private var motion: AppearanceMotion?
+  private var speciesRigSupport = [Int32: Bool]()
   func appearanceMotion(for joints: [RescueJoint]) -> AppearanceMotion {
     if let motion { return motion }
     let result = AppearanceMotion(joints)
     motion = result
     return result
+  }
+  func usesSpeciesRig(_ rig: FighterRigs.Animator, id: Int32, joints: [RescueJoint]) -> Bool {
+    if let cached = speciesRigSupport[id] { return cached }
+    let probe = Encounter()
+    probe.mode = 3
+    probe.duel.active = true
+    probe.releaseFrame = 170
+    probe.ally.species = id
+    probe.foe.species = id == 288 ? 277 : 288
+    probe.tick = 17
+    let pal = rig(joints, id, probe)
+    var animated = false
+    if pal.count == joints.count {
+      for m in pal {
+        var finite = true
+        for c in 0..<4 where !simd_length_squared(m[c]).isFinite { finite = false }
+        if !finite { animated = false; break }
+        if simd_distance_squared(m[0], SIMD4(1, 0, 0, 0)) > 1e-6
+          || simd_distance_squared(m[1], SIMD4(0, 1, 0, 0)) > 1e-6
+          || simd_distance_squared(m[2], SIMD4(0, 0, 1, 0)) > 1e-6
+          || simd_distance_squared(m[3], SIMD4(0, 0, 0, 1)) > 1e-6
+        {
+          animated = true
+        }
+      }
+    }
+    speciesRigSupport[id] = animated
+    return animated
   }
   // Ripples and foam for the shores of every map.
   var sea: MTLTexture?

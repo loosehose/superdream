@@ -1,0 +1,71 @@
+name: Build superdream iPhone Duo (Xcode 27.2)
+on:
+  push:
+    branches: [duo-ios27]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-ios-duo:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode 27.2 and verify iOS 27 SDK
+        run: |
+          set -euo pipefail
+          ls -ld /Applications/Xcode*.app
+          if [ -d /Applications/Xcode_27.2.app ]; then
+            XCODE=/Applications/Xcode_27.2.app
+          else
+            XCODE=$(ls -d /Applications/Xcode_27*.app | sort -V | tail -n 1)
+          fi
+          echo "DEVELOPER_DIR=$XCODE" >> "$GITHUB_ENV"
+          export DEVELOPER_DIR="$XCODE"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install build tools and prepare iphoneos core
+        run: |
+          set -euo pipefail
+          command -v cmake || brew install cmake
+          command -v xcodegen || brew install xcodegen
+          xcrun --sdk iphoneos metal --version || xcodebuild -downloadComponent MetalToolchain
+          ./setup phone
+
+      - name: Build superdream Release for iOS arm64 (iPhone Duo SDK 27)
+        run: |
+          set -euo pipefail
+          xcodebuild -project ios/superdream.xcodeproj \
+            -scheme superdream \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DD" \
+            PRODUCT_BUNDLE_IDENTIFIER=com.ryanframinan.superdream \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Verify iOS 27 SDK and Duo hinge APIs in binary
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/DD/Build/Products/Release-iphoneos/superdream.app"
+          ls -lh "$APP" "$APP/superdream" "$APP/default.metallib"
+          vtool -show-build "$APP/superdream"
+          echo "=== Info.plist ==="
+          plutil -p "$APP/Info.plist"
+          echo "=== Duo symbols check ==="
+          nm -u "$APP/superdream" | grep -iE "UIHingeInteraction|reservedRegions" || strings "$APP/superdream" | grep -E "UIHingeInteraction|reservedRegions" | head -n 10
+          mkdir -p "$RUNNER_TEMP/out"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "$RUNNER_TEMP/out/superdream-duo-ios27-unsigned.zip"
+          shasum -a 256 "$RUNNER_TEMP/out/superdream-duo-ios27-unsigned.zip"
+
+      - name: Upload unsigned iOS 27 Duo app bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: superdream-duo-ios27-unsigned
+          path: ${{ runner.temp }}/out/superdream-duo-ios27-unsigned.zip
+          retention-days: 7
