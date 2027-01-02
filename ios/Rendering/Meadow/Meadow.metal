@@ -167,49 +167,71 @@ float3 ground(float3 c, float3 p, float3 n, float3 light, float fade, float sun,
 float3 actor(float3 c, float3 p, float3 n, float sun, float4 gi, float skyLight,
              constant Frame &f, constant Draw &d) {
     // Soft diffuse wrap preserves the face in canopy shadow. The lower hemisphere
-    // picks up the meadow, while the silhouette catches the warm key light.
+    // picks up the meadow, while the silhouette catches both warm key & cool sky rim.
     float3 V=normalize(f.eye.xyz-p);
     float3 L=normalize(f.eye.w>1 ? float3(9,19,-10):float3(1.62,1,.43));
+    float3 H=normalize(V+L);
     float NdotL=dot(n,L);
+    float NdotH=saturate(dot(n,H));
     float wrap=smoothstep(-.52f,.78f,NdotL);
     float sky=n.y*.5+.5;
-    float3 ambient=mix(float3(.22,.24,.23),float3(.50,.65,.94)*skyLight,sky);
+    float3 ambient=mix(float3(.23,.25,.24),float3(.52,.67,.96)*skyLight,sky);
     ambient+=gi.g*float3(.39,.46,.13)*(1-sky);
-    float direct=sun*(.12+.88*wrap);
-    float3 key=float3(1.38,1.10,.68)*direct;
+    float direct=sun*(.13+.87*wrap);
+    float3 key=float3(1.38,1.11,.70)*direct;
     float3 diffuse=c*(ambient+key);
-    if(d.action.w>0)diffuse*=.81+.22*smoothstep(-.15f,.29f,NdotL);
+    if(d.action.w>0)diffuse*=.82+.21*smoothstep(-.15f,.29f,NdotL);
     float edge=pow(saturate(1-dot(n,V)),3.f);
     float rim=edge*smoothstep(-.31f,.74f,NdotL)*(.46+.54*sun);
-    float sheen=pow(saturate(dot(n,normalize(V+L))),22.f)*sun;
+    float coolRim=edge*smoothstep(.24f,-.62f,NdotL)*(.32f+.68f*sky)*skyLight;
+    // Dual-lobe Switch-2 sheen: broad satin body luster + crisp clearcoat highlight
+    float broadSheen=pow(NdotH,18.f)*sun;
+    float crispGlint=pow(NdotH,64.f)*(.45f+.55f*edge)*sun;
     float localY=max(0.f,(p.y-d.motion.x)/max(.001f,d.motion.y));
     float low=1-smoothstep(.01f,.38f,localY);
-    c=diffuse*(1-.34*low)+float3(.035,.058,.017)*low
-        +float3(.44,.33,.15)*rim+float3(.09,.074,.049)*sheen;
+    c=diffuse*(1-.26*low)+float3(.032,.054,.017)*low
+        +float3(.46,.34,.16)*rim
+        +float3(.13,.22,.35)*coolRim*(.38f+.62f*c)
+        +float3(.085,.072,.050)*broadSheen
+        +float3(.16,.145,.115)*crispGlint;
     return c;
 }
 
 float3 litSurface(float3 c, float3 p, float3 n, float sun, float4 gi, float skyLight,
                   constant Frame &f, half3 unshaded, uint kind, bool person) {
-    float l=dot(n,f.eye.w>1?normalize(float3(9,19,-10)):normalize(float3(1.62,1,.43)));
+    float3 V=normalize(f.eye.xyz-p);
+    float3 L=f.eye.w>1?normalize(float3(9,19,-10)):normalize(float3(1.62,1,.43));
+    float l=dot(n,L);
     float lit=smoothstep(.04f,.16f,l*sun);
     float top=smoothstep(.56f,.99f,l);
-    float rim=smoothstep(.64f,.81f,1-abs(dot(n,normalize(f.eye.xyz-p))));
-    float3 fill=c*float3(.50,.55,.68)+float3(.006,.008,.016);
+    float edge=saturate(1-abs(dot(n,V)));
+    float rim=smoothstep(.64f,.81f,edge);
+    float3 fill=c*float3(.52,.57,.70)+float3(.006,.008,.016);
     // Skin in shade stays warm.
     float skin=person ? saturate((c.r-c.b*1.15f)*2.2f)*saturate(c.g*5-.6f) : 0;
     fill=mix(fill,c*float3(.78,.60,.54)+float3(.010,.008,.012),skin);
-    float3 bright=c*mix(float3(1.17,.95,.75),float3(1.56,1.28,.98),top);
+    float3 bright=c*mix(float3(1.17,.96,.76),float3(1.56,1.29,.99),top);
     float3 shaded=mix(fill,bright,lit);
+    float spec=pow(saturate(dot(n,normalize(V+L))),person?30.f:40.f)*sun;
     if(kind==2||kind==5)shaded=mix(shaded,c,.39f);
-    else shaded+=rim*lit*float3(.25,.145,.074);
+    else {
+        shaded+=rim*lit*float3(.26,.155,.080);
+        if(person){
+            // Toy-chibi satin luster on hair/outfit (softened on skin) + cool sky back-rim
+            shaded+=float3(.14,.125,.105)*spec*(1.f-.60f*skin);
+            shaded+=pow(edge,3.f)*smoothstep(.20f,-.55f,l)*float3(.11,.18,.30)*skyLight;
+        } else if(kind==3||kind==4){
+            shaded+=float3(.075,.068,.052)*spec;
+        }
+    }
     c=shaded;
     if(f.eye.w>1) {
-        float3 ambient=float3(.37,.46,.66)*skyLight*(.73+.27*n.y);
+        float3 ambient=float3(.38,.47,.67)*skyLight*(.73+.27*n.y);
         ambient+=float3(.24,.32,.09)*gi.g*(.5-.5*n.y);
         float3 key=float3(1.56,1.24,.83)*sun*smoothstep(-.35f,.75f,l);
         c=float3(unshaded)*(ambient+key)+float3(.013,.017,.027);
         c+=float3(.29,.21,.11)*rim*sun*saturate(l+.41);
+        if(person)c+=float3(.13,.115,.095)*spec*(1.f-.60f*skin);
     }
     return c;
 }
@@ -324,7 +346,7 @@ fragment half4 meadowNormals(Varyings in [[stage_in]]) {
     return half4(normalize(in.n)*.5h+.5h,1.h);
 }
 
-constexpr sampler surfaced(filter::linear,mip_filter::linear,address::clamp_to_edge,max_anisotropy(8));
+constexpr sampler surfaced(filter::linear,mip_filter::linear,address::clamp_to_edge,max_anisotropy(16));
 fragment half4 meadowShade(Varyings in [[stage_in]],constant meadow::Frame &f [[buffer(2)]],
                            constant Draw &d [[buffer(3)]],texture2d<half> paint [[texture(0)]],
                            depth2d<float> depth [[texture(2)]]) {
@@ -337,7 +359,7 @@ fragment half4 meadowShade(Varyings in [[stage_in]],constant meadow::Frame &f [[
                         f.sun,f.contacts,paint,depth);
     } else {
         half3 pigment=in.color;
-        if(d.flags.y) pigment*=paint.sample(surfaced,in.uv).rgb;
+        if(d.flags.y) pigment*=actor ? paint.sample(surfaced,in.uv,bias(-0.40f)).rgb : paint.sample(surfaced,in.uv).rgb;
         c=float3(pigment);
         float sun=meadow::sunlight(depth,p,false,f);
         const float4 gi=float4(1,0,1,0);

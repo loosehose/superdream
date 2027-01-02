@@ -394,7 +394,7 @@ static inline float2 sward(float2 p, float size, float px, float salt) {
 
 // ---- above and below --------------------------------------------------------------
 static float3 sky(float3 ray, float t, texture2d<half> tile) {
-    constexpr sampler tiling(filter::linear, mip_filter::linear, address::repeat, max_anisotropy(4));
+    constexpr sampler tiling(filter::linear, mip_filter::linear, address::repeat, max_anisotropy(16));
     float h = ray.y+skyDip;
     // Past the last bank the cloud runs on as a level floor, combed by the wind.
     float2 floorAt = ray.xz/max(.035f,-h+.03f)*float2(.55f,1.1f);

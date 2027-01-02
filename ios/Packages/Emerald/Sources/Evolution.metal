@@ -341,8 +341,8 @@ vertex Surface evoBody(uint i [[vertex_id]], device const Vertex *mesh [[buffer(
 }
 fragment half4 evoSkin(Surface v [[stage_in]], constant Frame &f [[buffer(1)]], constant uint2 &who [[buffer(4)]],
                        texture2d<half> atlas [[texture(0)]]) {
-    constexpr sampler painted(filter::linear, mip_filter::linear, address::repeat, max_anisotropy(4));
-    half4 texel = atlas.sample(painted, v.uv);
+    constexpr sampler painted(filter::linear, mip_filter::linear, address::repeat, max_anisotropy(16));
+    half4 texel = atlas.sample(painted, v.uv, bias(-0.45f));
     if (texel.a < .45h) discard_fragment();
     constant Body &b = f.body[who.x];
     float2 around = float2(atan2(v.p.x, v.p.z) * 2.2, v.p.y * 6);

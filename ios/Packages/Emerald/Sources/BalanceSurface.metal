@@ -22,7 +22,7 @@ constant float3 mirrorColor = float3(1.f,1.f,1.f);       // tint of everything s
 constant float3 key = float3(.38630f,.81552f,-.42922f);
 constant float3 middle = float3(10.f,0.f,15.f);
 constant float2 gate = float2(-.3125f,1.96f);
-constexpr sampler tiling(filter::linear, mip_filter::linear, address::repeat, max_anisotropy(4));
+constexpr sampler tiling(filter::linear, mip_filter::linear, address::repeat, max_anisotropy(16));
 
 static inline float softNoise(float2 xy) {
     float2 cell = floor(xy), f = xy-cell;

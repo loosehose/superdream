@@ -581,7 +581,7 @@ vertex Varyings fieldVertex(const device Vertex* frameA [[buffer(0)]],
     return o;
 }
 constexpr sampler painted(filter::linear,mip_filter::linear,address::clamp_to_edge);
-constexpr sampler surfaced(filter::linear,mip_filter::linear,address::clamp_to_edge,max_anisotropy(8));
+constexpr sampler surfaced(filter::linear,mip_filter::linear,address::clamp_to_edge,max_anisotropy(16));
 // False in the pipelines of plain solid geometry. Without a discard or a
 // sample mask the GPU rejects hidden pixels before shading them.
 constant bool cuts [[function_constant(0)]];
@@ -872,7 +872,7 @@ fragment Shaded shade(Varyings in [[stage_in]],constant Frame &sceneFrame [[buff
       discard_fragment();
     bool creature = kind == 8 && actor > 255 && actor < 400;
     // Eye atlases use negative UVs. Let the sampler wrap and preserve mip gradients.
-    constexpr sampler wrapped(filter::linear,mip_filter::linear,address::repeat,max_anisotropy(8));
+    constexpr sampler wrapped(filter::linear,mip_filter::linear,address::repeat,max_anisotropy(16));
     half4 sample=half4(1);
     if (creature && d.action.w == 2.f) {
       // Retarget the supplied smile into a short, tense line. The second
@@ -887,7 +887,7 @@ fragment Shaded shade(Varyings in [[stage_in]],constant Frame &sceneFrame [[buff
       float set = .012f + .023f * smoothstep(.04f, .71f, a);
       float v = y + tension * (bow - set);
       float2 closed = float2(.5f + clamp(u, -.94f, .94f) * .5f, v * .25f);
-      sample = paint.sample(wrapped, closed);
+      sample = paint.sample(wrapped, closed, bias(-0.45f));
       if (d.action.y > 0.f) {
         float open = d.action.y;
         // Pin the upper edge to the same contour on both sheets. Only
@@ -897,11 +897,16 @@ fragment Shaded shade(Varyings in [[stage_in]],constant Frame &sceneFrame [[buff
         float2 cry = float2(closed.x, .25f + .25f * clamp(jaw, .30f, .86f));
         float seal = smoothstep(0.f, .19f, open) *
                      (1.f - smoothstep(.44f, .56f, a)) * tension;
-        sample = mix(sample, paint.sample(wrapped, cry), half(seal));
+        sample = mix(sample, paint.sample(wrapped, cry, bias(-0.45f)), half(seal));
       }
     } else if (d.flags.y) {
-      sample =
-          creature ? paint.sample(wrapped, uv) : paint.sample(surfaced, uv);
+      if (creature) {
+        sample = paint.sample(wrapped, uv, bias(-0.45f));
+      } else if (actor != 0 || kind == 3 || kind == 4) {
+        sample = paint.sample(surfaced, uv, bias(-0.45f));
+      } else {
+        sample = paint.sample(surfaced, uv);
+      }
     }
     // The pack supplies the final palette from frame one. The high bit
     // selects a winding body coordinate for the light in the vertex pass.
@@ -935,6 +940,12 @@ fragment Shaded shade(Varyings in [[stage_in]],constant Frame &sceneFrame [[buff
     TRANSFORM_PIGMENT
     float3 n=normalize(float3(in.n));
     bool person=kind==8 && !creature;
+    if (d.flags.y && (creature || person || kind == 3)) {
+      float texLuma = dot(float3(sample.rgb), float3(.299f, .587f, .114f));
+      float solid = smoothstep(.75f, .98f, float(sample.a));
+      float strength = creature ? .20f : (person ? .11f : .28f);
+      n = meadow::microBump(n, p, texLuma, strength * solid);
+    }
     float sun=meadow::sunlight(depth,p,person,f);
     if (effect == -28)
       sun = actor != 0 ? .52f + .48f * sun : diveShade(depth, p, n, f.sun);

@@ -71,6 +71,27 @@ static inline float3 grade(float3 c) {
     return min(c,.68f)+.32*(1-exp(-max(c-.68,0.f)/.32));
 }
 
+// Scale-invariant screen-space luminance micro-relief normal perturbation
+// (Mikkelsen unparametrized bump). Safe at grazing angles and silhouettes.
+static inline float3 microBump(float3 n, float3 p, float luma, float strength) {
+    float3 dpdx = dfdx(p);
+    float3 dpdy = dfdy(p);
+    float dldx = dfdx(luma);
+    float dldy = dfdy(luma);
+    float3 r1 = cross(dpdy, n);
+    float3 r2 = cross(n, dpdx);
+    float det = dot(dpdx, r1);
+    float absDet = abs(det);
+    if (absDet < 1e-8f) return n;
+    float foot = sqrt(absDet);
+    float fade = 1.f - smoothstep(.022f, .105f, foot);
+    if (fade <= 1e-4f) return n;
+    float3 g = (r1 * dldx + r2 * dldy) * ((det >= 0.f ? 1.f : -1.f) / max(foot, 1e-4f));
+    float gLen = length(g);
+    float3 gSafe = gLen > 1e-5f ? g * (min(gLen, .55f) / gLen) : float3(0.f);
+    return normalize(n - gSafe * (strength * fade));
+}
+
 void brush(thread float3 &c, thread float3 &light, thread float &fade, float3 p);
 float3 ground(float3 c, float3 p, float3 n, float3 light, float fade, float sun,
               float4 gi, float skyLight, uint kind, constant Frame &f);

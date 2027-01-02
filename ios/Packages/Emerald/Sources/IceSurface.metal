@@ -22,7 +22,7 @@ constant float3 iceMirror = float3(.46f,.76f,.98f);         // sky seen in ice a
 constant float3 iceLamp = float3(1.f,.62f,.26f);
 constant float3 iceWarm = float3(1.19f,1.05f,.88f);         // the pool of low sun on the court
 constant float3 iceShade = float3(.40f,.53f,.76f);          // what a cast shadow leaves
-constexpr sampler icePaint(filter::linear, mip_filter::linear, address::repeat, max_anisotropy(4));
+constexpr sampler icePaint(filter::linear, mip_filter::linear, address::repeat, max_anisotropy(16));
 
 static inline float2 iceHash(float2 cell) {
     uint2 u = uint2(int2(cell)+65536)*1664525u+1013904223u;

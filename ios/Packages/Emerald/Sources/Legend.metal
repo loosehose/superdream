@@ -26,7 +26,7 @@ struct Legend {
     float4 flash;      // colour, amount
     float4 grade;      // colour, amount
 };
-constexpr sampler legendWrap(filter::linear, mip_filter::linear, address::repeat, max_anisotropy(4));
+constexpr sampler legendWrap(filter::linear, mip_filter::linear, address::repeat, max_anisotropy(16));
 constexpr sampler legendNear(filter::nearest, address::clamp_to_edge);
 constexpr sampler legendClamp(filter::linear, mip_filter::linear, address::clamp_to_edge);
 static float lgHash(float2 p) { p=fract(p*float2(.1031f,.1030f)); p+=dot(p,p.yx+33.33f); return fract((p.x+p.y)*p.x*7.13f); }
